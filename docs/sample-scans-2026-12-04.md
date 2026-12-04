@@ -29,10 +29,15 @@ Observations:
   common to the three and the only thing separating Microsoft and
   ActiveCampaign from Oracle's score.
 - **Cloudflare is the only host hit by `cert.ca_key_p256`.** Its chain runs
-  through the Google Trust Services WE1 intermediate, a P-256 CA key, which
-  Chrome stops trusting on 2027-03-15 with a full-page warning
-  ([The Hacker News, 2026-12-04](https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html)).
-  WE1 is the exact example the article uses. The leaf expires 2027-02-14,
+  through the Google Trust Services WE1 intermediate, a P-256 CA key. From
+  00:00 UTC on 2027-03-15, Chrome 164 and later show a certificate error for
+  any chain with a P-256 root, subordinate or cross-certificate; leaf keys
+  are not affected. Primary source: Chrome Root Program on the CCADB public
+  list, 2026-12-03 ([post](https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o)), which counts about 330 subordinate CA
+  certificates and 3 roots on P-256 across 8 CA owners, roughly 25% of
+  unexpired TLS certificates Chrome trusts. Coverage:
+  [The Hacker News, 2026-12-04](https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html), which uses WE1 as its example.
+  The leaf expires 2027-02-14,
   before enforcement, so the renewal must not chain back to WE1. Google
   Trust Services now issues under GTS R1 (RSA) by default, so an automatic
   renewal will probably land on a compliant chain, but that should be

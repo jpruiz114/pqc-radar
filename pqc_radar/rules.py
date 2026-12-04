@@ -27,9 +27,13 @@ from .model import Finding, HostResult
 
 WEAK_SUITE = re.compile(r"(RC4|3DES|DES_|NULL|EXPORT|anon|MD5|IDEA|SEED)", re.I)
 
-# Chrome Root Program: chains containing a CA key on ECDSA P-256 (secp256r1)
-# get a full-page interstitial from this date. Leaf keys are out of scope.
-# https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html
+# Chrome Root Program, CCADB public list, 2026-12-03: from 00:00:00 UTC on
+# this date Chrome 164+ blocks TLS server certificates whose chain contains a
+# CA certificate (root, subordinate or cross-certificate) with an ECDSA P-256
+# (secp256r1) key. Subscriber (leaf) keys are not affected. Recommended
+# replacement per CNSA 1.0: P-384, or RSA with a modulus of at least 3072.
+# Primary: https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o
+# Coverage: https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html
 CHROME_P256_CA_DISTRUST = dt.date(2027, 3, 15)
 
 
@@ -276,15 +280,17 @@ def _chrome_p256_ca_keys(d, chain, leaf, hr: HostResult) -> None:
         severity = "medium"
         title = f"CA key uses ECDSA P-256 ({where}); Chrome distrusts from {CHROME_P256_CA_DISTRUST} ({days} days)"
         detail = (
-            "Chrome will show a full-page warning for chains containing a P-256 CA key from "
-            f"{CHROME_P256_CA_DISTRUST}. Reissue under a CA on P-384 or RSA (CNSA 1.0 suite) before then."
+            "Chrome 164+ shows a certificate error for chains containing a P-256 CA key from "
+            f"{CHROME_P256_CA_DISTRUST} 00:00 UTC (Chrome Root Program, CCADB list, 2026-12-03). "
+            "Reissue under a CA on P-384 or RSA >= 3072 (CNSA 1.0) before then."
         )
     else:
         severity = "high"
         title = f"CA key uses ECDSA P-256 ({where}); distrusted by Chrome since {CHROME_P256_CA_DISTRUST}"
         detail = (
-            "Chrome shows a full-page warning for chains containing a P-256 CA key. "
-            "Reissue under a CA on P-384 or RSA (CNSA 1.0 suite)."
+            "Chrome 164+ shows a certificate error for chains containing a P-256 CA key "
+            "(Chrome Root Program, CCADB list, 2026-12-03). Reissue under a CA on P-384 or "
+            "RSA >= 3072 (CNSA 1.0)."
         )
     if leaf_expiry < CHROME_P256_CA_DISTRUST:
         detail += (

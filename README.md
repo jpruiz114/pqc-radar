@@ -46,10 +46,13 @@ suites, static RSA key exchange, small keys, SHA-1, untrusted chain,
 hostname mismatch, expiry, compression, insecure renegotiation.
 
 Browser policy: `cert.ca_key_p256` flags any CA certificate in the served
-or verified chain (intermediate or root, not the leaf) whose key is ECDSA
-P-256. Chrome stops trusting such chains on 2027-03-15 with a full-page
-warning. Medium until that date, high after it. The site's own P-256 leaf
-key is not in scope, matching Chrome's announcement.
+or verified chain (root, subordinate or cross-certificate, not the leaf)
+whose key is ECDSA P-256. From 00:00 UTC on 2027-03-15, Chrome 164 and
+later show a certificate error for such chains. Medium until that date,
+high after it. The site's own P-256 leaf key is not in scope, matching the
+announcement. Source: Chrome Root Program on the CCADB public list,
+2026-12-03 ([post](https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o)); covered by
+[The Hacker News](https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html).
 
 Quantum-vulnerable (QV) findings, severity low: TLS 1.2 offered, no
 hybrid PQ group accepted, classical EC or FFDHE groups, classical leaf
