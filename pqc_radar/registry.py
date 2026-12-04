@@ -65,6 +65,8 @@ def reconcile(hosts: list[HostResult], path: Path = DEFAULT_PATH) -> ReconcileSt
                 "title": f.title,
                 "severity": f.severity,
                 "quantum_vulnerable": f.quantum_vulnerable,
+                "phase": f.phase,
+                "action": f.action,
                 "status": "open",
                 "first_seen": (prev or {}).get("first_seen", now) if prev and prev.get("status") == "open" else now,
                 "last_seen": now,

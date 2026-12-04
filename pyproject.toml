@@ -1,6 +1,6 @@
 [project]
 name = "pqc-radar"
-version = "0.1.0"
+version = "0.2.0"
 description = "Post-quantum readiness scanner for TLS endpoints (sslyze + hybrid ML-KEM probe), with a local control register."
 requires-python = ">=3.12"
 dependencies = [

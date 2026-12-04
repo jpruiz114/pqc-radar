@@ -61,13 +61,32 @@ announcement. Source: Chrome Root Program on the CCADB public list,
 Quantum-vulnerable (QV) findings, severity low: TLS 1.2 offered, no
 hybrid PQ group accepted, classical EC or FFDHE groups, classical leaf
 key, classical leaf signature, classical intermediates, classical trust
-anchor. These describe where RSA/ECC/DH still sits in the connection,
-which is what a harvest-now-decrypt-later migration plan needs.
+anchor, and a classical leaf with a year or more left (or issued for
+longer than 398 days). These describe where RSA/ECC/DH still sits in the
+connection, which is what a harvest-now-decrypt-later migration plan
+needs.
+
+Context changes the severity of three of them, an idea taken from
+[phoenixshield/pqc-radar](https://gitlab.com/phoenixshield/pqc-radar):
+
+- When the host already accepts a hybrid ML-KEM group, the classical
+  group and TLS 1.2 fallback findings drop to info and a positive
+  `kex.pq_hybrid` finding records which group was accepted.
+- TLS 1.2 static RSA key exchange is medium, not high, when forward-secret
+  suites or TLS 1.3 are offered alongside it. Modern clients never pick
+  it, so it is backlog rather than an emergency. It stays high when it is
+  the only key exchange on offer.
+- Each finding carries a migration phase (inventory, protect high-value,
+  enable hybrid, disable classical, maintain) and a one-line next action.
+  Both land in the JSON, the register and the `register` table.
 
 ## Score
 
-`100 - 25*critical - 10*high - 5*medium - 1.5*QV(low/info)`, floored at 0.
-Eight QV-only findings give 88, which matches the reference run.
+`100 - 25*critical - 10*high - 5*medium - 1.5*QV(low) - 0.5*QV(info)`,
+floored at 0. Eight QV-only low findings give 88, which matches the
+reference run. QV findings demoted to info because a hybrid group is
+accepted cost a third as much, so a host that has enabled hybrid key
+exchange is not scored as if it had not.
 
 ## Register
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from . import registry as reg
+from .model import PHASES
 from .render import console, findings_table, footer, summary
 
 
@@ -55,6 +56,7 @@ def cmd_scan_tls(args: argparse.Namespace) -> int:
                 "high": sum(h.count("high") for h in hosts),
                 "errors": sum(len(h.errors) for h in hosts),
             },
+            "phases": {p: sum(h.phase_counts()[p] for h in hosts) for p in PHASES},
             "hosts": [h.to_dict() for h in hosts],
         }
         json_path.write_text(json.dumps(payload, indent=2))
@@ -78,11 +80,11 @@ def cmd_register(args: argparse.Namespace) -> int:
     from rich.table import Table
     from rich import box
     t = Table(title=f"register ({args.registry})", box=box.SQUARE, title_justify="left")
-    for col in ("Target", "Status", "Sev", "QV", "Check", "First seen", "Last seen"):
+    for col in ("Target", "Status", "Sev", "QV", "Phase", "Check", "First seen", "Last seen"):
         t.add_column(col)
     for c in sorted(rows, key=lambda c: (c["target"], c["status"], c["check_id"])):
         t.add_row(c["target"], c["status"], c["severity"], "x" if c["quantum_vulnerable"] else "",
-                  c["check_id"], c["first_seen"][:10], c["last_seen"][:10])
+                  c.get("phase", ""), c["check_id"], c["first_seen"][:10], c["last_seen"][:10])
     console.print(t)
     return 0
 

@@ -6,7 +6,7 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
-from .model import HostResult
+from .model import PHASES, HostResult
 from .registry import ReconcileStats
 
 console = Console(highlight=False)
@@ -50,6 +50,10 @@ def summary(hosts: list[HostResult]) -> None:
     d = _table("Scan detail", "Key", "Value")
     d.add_row("tls_hosts", str(len(hosts)))
     d.add_row("tls_findings", str(findings))
+    for phase in PHASES:
+        n = sum(h.phase_counts()[phase] for h in hosts)
+        if n:
+            d.add_row(f"phase_{phase}", str(n))
     console.print(d)
 
 
