@@ -1,0 +1,253 @@
+"""Turn an sslyze AllScanCommandsAttempts into findings on a HostResult.
+
+Severity: critical/high/medium are classical weaknesses. Findings flagged
+quantum_vulnerable (QV) mark classical cryptography that a cryptographically
+relevant quantum computer would break: RSA/ECC/DH key exchange and signatures.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import (
+    dsa,
+    ec,
+    ed448,
+    ed25519,
+    rsa,
+    x448,
+    x25519,
+)
+from sslyze import ScanCommandAttemptStatusEnum
+
+from .model import Finding, HostResult
+
+WEAK_SUITE = re.compile(r"(RC4|3DES|DES_|NULL|EXPORT|anon|MD5|IDEA|SEED)", re.I)
+
+
+def _ok(attempt):
+    return attempt.status == ScanCommandAttemptStatusEnum.COMPLETED and attempt.result is not None
+
+
+def _add(hr: HostResult, check_id, title, severity, qv, detail, **evidence):
+    hr.findings.append(Finding(check_id, title, severity, qv, detail, evidence))
+
+
+def _key_desc(pub) -> tuple[str, bool, bool]:
+    """Return (description, classical, weak)."""
+    if isinstance(pub, rsa.RSAPublicKey):
+        return f"RSA-{pub.key_size}", True, pub.key_size < 2048
+    if isinstance(pub, ec.EllipticCurvePublicKey):
+        return f"ECDSA {pub.curve.name}", True, pub.curve.key_size < 256
+    if isinstance(pub, dsa.DSAPublicKey):
+        return f"DSA-{pub.key_size}", True, True
+    if isinstance(pub, (ed25519.Ed25519PublicKey, x25519.X25519PublicKey)):
+        return "Ed25519", True, False
+    if isinstance(pub, (ed448.Ed448PublicKey, x448.X448PublicKey)):
+        return "Ed448", True, False
+    # Anything else (ML-DSA, SLH-DSA once cryptography exposes them) is PQ.
+    return type(pub).__name__, False, False
+
+
+def _sig_name(cert: x509.Certificate) -> str:
+    try:
+        return cert.signature_algorithm_oid._name  # noqa: SLF001
+    except Exception:  # pragma: no cover
+        return cert.signature_algorithm_oid.dotted_string
+
+
+def evaluate(attempts, hr: HostResult) -> None:
+    _protocols(attempts, hr)
+    _groups(attempts, hr)
+    _certificate(attempts, hr)
+    _misc(attempts, hr)
+
+
+# --------------------------------------------------------------------------- protocols
+
+
+def _protocols(attempts, hr: HostResult) -> None:
+    enabled: dict[str, list[str]] = {}
+    for name, label in (
+        ("ssl_2_0_cipher_suites", "SSLv2"),
+        ("ssl_3_0_cipher_suites", "SSLv3"),
+        ("tls_1_0_cipher_suites", "TLS 1.0"),
+        ("tls_1_1_cipher_suites", "TLS 1.1"),
+        ("tls_1_2_cipher_suites", "TLS 1.2"),
+        ("tls_1_3_cipher_suites", "TLS 1.3"),
+    ):
+        attempt = getattr(attempts, name)
+        if not _ok(attempt):
+            continue
+        suites = [a.cipher_suite.name for a in attempt.result.accepted_cipher_suites]
+        if suites:
+            enabled[label] = suites
+    hr.tls["protocols"] = {k: len(v) for k, v in enabled.items()}
+
+    for legacy in ("SSLv2", "SSLv3"):
+        if legacy in enabled:
+            _add(hr, f"proto.{legacy.lower()}", f"{legacy} enabled", "critical", True,
+                 f"{legacy} is broken and must be disabled.", suites=enabled[legacy])
+    for legacy in ("TLS 1.0", "TLS 1.1"):
+        if legacy in enabled:
+            _add(hr, "proto." + legacy.replace(" ", "").replace(".", "_").lower(),
+                 f"{legacy} enabled", "high", True,
+                 f"{legacy} is deprecated (RFC 8996) and has no post-quantum key exchange.",
+                 suites=enabled[legacy])
+
+    all_suites = [s for v in enabled.values() for s in v]
+    weak = sorted({s for s in all_suites if WEAK_SUITE.search(s)})
+    if weak:
+        _add(hr, "cipher.weak", "Weak cipher suites accepted", "high", False,
+             "RC4, 3DES, NULL, EXPORT, anonymous or MD5 suites are accepted.", suites=weak)
+
+    tls12 = enabled.get("TLS 1.2", [])
+    rsa_kex = sorted(s for s in tls12 if s.startswith("TLS_RSA_"))
+    if rsa_kex:
+        _add(hr, "kex.tls12_rsa", "TLS 1.2 RSA key exchange (no forward secrecy)", "high", True,
+             "Static RSA key exchange has no forward secrecy and is trivially broken by a quantum computer "
+             "holding the harvested traffic.", suites=rsa_kex)
+    fs = sorted(s for s in tls12 if s.startswith(("TLS_ECDHE_", "TLS_DHE_")))
+    if fs:
+        attempt = attempts.tls_1_2_cipher_suites
+        curves = sorted({
+            a.ephemeral_key.curve_name for a in attempt.result.accepted_cipher_suites
+            if a.ephemeral_key is not None and getattr(a.ephemeral_key, "curve_name", None)
+        })
+        _add(hr, "kex.tls12_classical", "TLS 1.2 offered: classical (EC)DHE key exchange only", "low", True,
+             "TLS 1.2 cannot negotiate hybrid post-quantum key exchange. Sessions on this version remain "
+             "exposed to harvest-now-decrypt-later.", suites=len(fs), curves=curves)
+
+    if "TLS 1.3" not in enabled:
+        _add(hr, "kex.no_tls13", "TLS 1.3 not supported", "medium", True,
+             "Hybrid post-quantum key exchange (X25519MLKEM768) requires TLS 1.3.")
+
+
+# --------------------------------------------------------------------------- groups
+
+
+def _groups(attempts, hr: HostResult) -> None:
+    attempt = attempts.supported_groups
+    if not _ok(attempt):
+        return
+    r = attempt.result
+    pq = [g.name for g in r.supported_post_quantum_groups]
+    ecg = [g.name for g in r.supported_elliptic_curve_groups]
+    ffdhe = [g.name for g in r.supported_finite_field_dh_groups]
+    hr.tls["groups"] = {"post_quantum": pq, "elliptic_curve": ecg, "ffdhe": ffdhe}
+
+    if not r.supports_post_quantum_key_exchange:
+        _add(hr, "kex.no_pq_hybrid", "No hybrid post-quantum key exchange", "low", True,
+             "Server rejected every PQ/hybrid group (e.g. X25519MLKEM768). Not protected against "
+             "harvest-now-decrypt-later.", rejected=[g.name for g in r.rejected_post_quantum_groups])
+    if ecg:
+        _add(hr, "kex.classical_ec_groups", "Classical elliptic-curve groups accepted", "low", True,
+             "ECDH groups are quantum-vulnerable. Acceptable only as the classical half of a hybrid group.",
+             groups=ecg)
+    if ffdhe:
+        _add(hr, "kex.ffdhe_groups", "Finite-field DH groups accepted", "low", True,
+             "FFDHE key exchange is quantum-vulnerable and slower than ECDH.", groups=ffdhe)
+
+
+# --------------------------------------------------------------------------- certificate
+
+
+def _certificate(attempts, hr: HostResult) -> None:
+    attempt = attempts.certificate_info
+    if not _ok(attempt):
+        return
+    deployments = attempt.result.certificate_deployments
+    if not deployments:
+        return
+    d = deployments[0]
+    chain = d.received_certificate_chain
+    leaf = chain[0]
+
+    key_desc, classical, weak = _key_desc(leaf.public_key())
+    sig = _sig_name(leaf)
+    hr.tls["certificate"] = {
+        "subject": leaf.subject.rfc4514_string(),
+        "issuer": leaf.issuer.rfc4514_string(),
+        "key": key_desc,
+        "signature": sig,
+        "not_after": leaf.not_valid_after_utc.isoformat(),
+        "chain_length": len(chain),
+    }
+
+    if weak:
+        _add(hr, "cert.leaf_key_weak", f"Leaf certificate key too small ({key_desc})", "high", True,
+             "Keys below RSA-2048 / P-256 are classically weak.", key=key_desc)
+    elif classical:
+        _add(hr, "cert.leaf_key_classical", f"Leaf certificate uses classical key ({key_desc})", "low", True,
+             "Certificate authentication relies on RSA/ECC; migrate to ML-DSA once CAs issue it.",
+             key=key_desc)
+    if any(t in sig.lower() for t in ("rsa", "ecdsa", "dsa", "ed25519", "ed448")):
+        _add(hr, "cert.leaf_sig_classical", f"Leaf certificate signed with classical algorithm ({sig})",
+             "low", True, "The CA signature is RSA/ECDSA; a quantum adversary could forge it.", signature=sig)
+
+    intermediates = chain[1:]
+    inter_classical = [
+        f"{c.subject.rfc4514_string()} [{_key_desc(c.public_key())[0]}]"
+        for c in intermediates if _key_desc(c.public_key())[1]
+    ]
+    if inter_classical:
+        _add(hr, "cert.intermediates_classical", "Intermediate CA keys are classical", "low", True,
+             "Every CA in the served chain uses RSA/ECC.", intermediates=inter_classical)
+
+    roots = []
+    for pv in d.path_validation_results:
+        if pv.verified_certificate_chain:
+            roots.append(pv.verified_certificate_chain[-1])
+    if roots:
+        root = roots[0]
+        rdesc, rclassical, _ = _key_desc(root.public_key())
+        if rclassical:
+            _add(hr, "cert.root_classical", f"Trust anchor is classical ({rdesc})", "low", True,
+                 "The root the chain validates to is RSA/ECC.", root=root.subject.rfc4514_string(), key=rdesc)
+
+    if d.verified_chain_has_sha1_signature:
+        _add(hr, "cert.sha1", "SHA-1 signature in verified chain", "high", False,
+             "SHA-1 signatures are forgeable.")
+
+    failures = [pv.trust_store.name for pv in d.path_validation_results if not pv.was_validation_successful]
+    if failures and len(failures) == len(d.path_validation_results):
+        _add(hr, "cert.untrusted", "Certificate chain not trusted", "high", False,
+             "Path validation failed against every trust store.", stores=failures)
+    mismatch = [pv for pv in d.path_validation_results
+                if pv.validation_error and "hostname" in str(pv.validation_error).lower()]
+    if mismatch:
+        _add(hr, "cert.hostname_mismatch", "Certificate does not match hostname", "high", False,
+             "Leaf certificate SAN does not cover the scanned hostname.", error=str(mismatch[0].validation_error))
+
+    days_left = (leaf.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)).days
+    if days_left < 0:
+        _add(hr, "cert.expired", "Certificate expired", "high", False, "Leaf certificate is past notAfter.")
+    elif days_left < 30:
+        _add(hr, "cert.expiring", f"Certificate expires in {days_left} days", "medium", False,
+             "Renew before expiry.", days_left=days_left)
+
+    if d.ocsp_response is None:
+        _add(hr, "cert.no_ocsp_stapling", "No OCSP stapling", "info", False,
+             "Server did not staple an OCSP response.")
+    if d.leaf_certificate_signed_certificate_timestamps_count == 0:
+        _add(hr, "cert.no_sct", "No Certificate Transparency SCTs", "info", False,
+             "Leaf certificate carries no embedded SCTs.")
+
+
+# --------------------------------------------------------------------------- misc
+
+
+def _misc(attempts, hr: HostResult) -> None:
+    comp = attempts.tls_compression
+    if _ok(comp) and comp.result.supports_compression:
+        _add(hr, "tls.compression", "TLS compression enabled", "high", False, "Exposes CRIME.")
+    reneg = attempts.session_renegotiation
+    if _ok(reneg):
+        if not reneg.result.supports_secure_renegotiation:
+            _add(hr, "tls.insecure_renegotiation", "Secure renegotiation not supported", "high", False,
+                 "Vulnerable to renegotiation MITM (CVE-2009-3555).")
+        if reneg.result.is_vulnerable_to_client_renegotiation_dos:
+            _add(hr, "tls.client_renegotiation_dos", "Client-initiated renegotiation allowed", "medium", False,
+                 "Allows renegotiation DoS.")

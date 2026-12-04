@@ -1,0 +1,20 @@
+[project]
+name = "pqc-radar"
+version = "0.1.0"
+description = "Post-quantum readiness scanner for TLS endpoints (sslyze + hybrid ML-KEM probe), with a local control register."
+requires-python = ">=3.12"
+dependencies = [
+    "sslyze>=6.0",
+    "rich>=13",
+    "cryptography>=42",
+]
+
+[project.scripts]
+pqc-radar = "pqc_radar.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pqc_radar"]
