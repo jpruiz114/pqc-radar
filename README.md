@@ -45,6 +45,12 @@ Classical weaknesses (critical/high/medium): SSLv2/3, TLS 1.0/1.1, weak
 suites, static RSA key exchange, small keys, SHA-1, untrusted chain,
 hostname mismatch, expiry, compression, insecure renegotiation.
 
+Browser policy: `cert.ca_key_p256` flags any CA certificate in the served
+or verified chain (intermediate or root, not the leaf) whose key is ECDSA
+P-256. Chrome stops trusting such chains on 2027-03-15 with a full-page
+warning. Medium until that date, high after it. The site's own P-256 leaf
+key is not in scope, matching Chrome's announcement.
+
 Quantum-vulnerable (QV) findings, severity low: TLS 1.2 offered, no
 hybrid PQ group accepted, classical EC or FFDHE groups, classical leaf
 key, classical leaf signature, classical intermediates, classical trust

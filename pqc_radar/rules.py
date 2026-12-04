@@ -11,6 +11,7 @@ import datetime as dt
 import re
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import (
     dsa,
     ec,
@@ -25,6 +26,11 @@ from sslyze import ScanCommandAttemptStatusEnum
 from .model import Finding, HostResult
 
 WEAK_SUITE = re.compile(r"(RC4|3DES|DES_|NULL|EXPORT|anon|MD5|IDEA|SEED)", re.I)
+
+# Chrome Root Program: chains containing a CA key on ECDSA P-256 (secp256r1)
+# get a full-page interstitial from this date. Leaf keys are out of scope.
+# https://thehackernews.com/2026/12/google-chrome-to-distrust-p-256-ca-keys.html
+CHROME_P256_CA_DISTRUST = dt.date(2027, 3, 15)
 
 
 def _ok(attempt):
@@ -207,6 +213,8 @@ def _certificate(attempts, hr: HostResult) -> None:
             _add(hr, "cert.root_classical", f"Trust anchor is classical ({rdesc})", "low", True,
                  "The root the chain validates to is RSA/ECC.", root=root.subject.rfc4514_string(), key=rdesc)
 
+    _chrome_p256_ca_keys(d, chain, leaf, hr)
+
     if d.verified_chain_has_sha1_signature:
         _add(hr, "cert.sha1", "SHA-1 signature in verified chain", "high", False,
              "SHA-1 signatures are forgeable.")
@@ -234,6 +242,58 @@ def _certificate(attempts, hr: HostResult) -> None:
     if d.leaf_certificate_signed_certificate_timestamps_count == 0:
         _add(hr, "cert.no_sct", "No Certificate Transparency SCTs", "info", False,
              "Leaf certificate carries no embedded SCTs.")
+
+
+def _chrome_p256_ca_keys(d, chain, leaf, hr: HostResult) -> None:
+    """Flag any CA certificate (served intermediate or verified root/intermediate)
+    whose key is ECDSA P-256. Chrome stops trusting such chains on
+    CHROME_P256_CA_DISTRUST regardless of the leaf key."""
+    cas: dict[bytes, dict[str, str]] = {}
+
+    def consider(cert: x509.Certificate, role: str) -> None:
+        pub = cert.public_key()
+        if not isinstance(pub, ec.EllipticCurvePublicKey) or pub.curve.name != "secp256r1":
+            return
+        fp = cert.fingerprint(hashes.SHA256())
+        if fp not in cas:
+            cas[fp] = {"role": role, "subject": cert.subject.rfc4514_string(), "curve": pub.curve.name}
+
+    for c in chain[1:]:
+        consider(c, "intermediate")
+    for pv in d.path_validation_results:
+        vc = pv.verified_certificate_chain or []
+        for i, c in enumerate(vc[1:], start=1):
+            consider(c, "root" if i == len(vc) - 1 else "intermediate")
+    if not cas:
+        return
+
+    today = dt.datetime.now(dt.timezone.utc).date()
+    days = (CHROME_P256_CA_DISTRUST - today).days
+    leaf_expiry = leaf.not_valid_after_utc.date()
+    roles = sorted({c["role"] for c in cas.values()})
+    where = " and ".join(roles)
+    if days > 0:
+        severity = "medium"
+        title = f"CA key uses ECDSA P-256 ({where}); Chrome distrusts from {CHROME_P256_CA_DISTRUST} ({days} days)"
+        detail = (
+            "Chrome will show a full-page warning for chains containing a P-256 CA key from "
+            f"{CHROME_P256_CA_DISTRUST}. Reissue under a CA on P-384 or RSA (CNSA 1.0 suite) before then."
+        )
+    else:
+        severity = "high"
+        title = f"CA key uses ECDSA P-256 ({where}); distrusted by Chrome since {CHROME_P256_CA_DISTRUST}"
+        detail = (
+            "Chrome shows a full-page warning for chains containing a P-256 CA key. "
+            "Reissue under a CA on P-384 or RSA (CNSA 1.0 suite)."
+        )
+    if leaf_expiry < CHROME_P256_CA_DISTRUST:
+        detail += (
+            f" The leaf expires {leaf_expiry}, before enforcement; make sure the renewal does not "
+            "chain to the same CA."
+        )
+    _add(hr, "cert.ca_key_p256", title, severity, False, detail,
+         cas=list(cas.values()), enforcement_date=CHROME_P256_CA_DISTRUST.isoformat(),
+         days_until_enforcement=days, leaf_not_after=leaf_expiry.isoformat())
 
 
 # --------------------------------------------------------------------------- misc
