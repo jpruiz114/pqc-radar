@@ -72,7 +72,7 @@ network blip never closes anything.
 ## Sample output
 
 See [docs/sample-scans-2026-12-04.md](docs/sample-scans-2026-12-04.md) for
-three reference runs (Oracle, Microsoft, Cloudflare) with the full tables
-and notes on how the scores come out.
+a reference run against Oracle, Microsoft, Cloudflare and ActiveCampaign
+with the full tables and notes on how the scores come out.
 
 Only scan hosts you own or are authorised to assess.
