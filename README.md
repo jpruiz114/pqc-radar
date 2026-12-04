@@ -1,9 +1,13 @@
 # pqc-radar
 
-Post-quantum readiness scanner for TLS endpoints. Reimplemented from a
-screen recording of a tool of the same name: one `scan-tls` command, a
-findings JSON, a readiness score per host, and a local control register
-that is reconciled on every run.
+Post-quantum readiness scanner for TLS endpoints. Independent, TLS-only
+reimplementation of the `scan-tls` slice of
+[phoenixshield/pqc-radar](https://gitlab.com/phoenixshield/pqc-radar)
+(MIT, by Ph0enix Shield), written from a screen recording before the
+source was shared: one `scan-tls` command, a findings JSON, a readiness
+score per host, and a local control register that is reconciled on every
+run. The original covers far more (SSH, mail STARTTLS, LDAPS, VPN, local
+certs, cloud KMS, CBOM/HTML exports); go there for the full tool.
 
 It wraps [sslyze](https://github.com/nabla-c0d3/sslyze) 7 for the
 handshakes (protocol versions, cipher suites, certificate chain,
