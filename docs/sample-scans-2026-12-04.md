@@ -39,7 +39,7 @@ Observations:
 - `cert.no_ocsp_stapling` is info and not QV, and it does not move the score
   (Cloudflare and Microsoft tie at 81 despite Cloudflare's extra finding).
 
-## Register state after the three runs
+## Register state after the four runs
 
 Each run upserted its findings as open controls. Nothing was closed because
 each run scanned a different target and the register only closes controls
